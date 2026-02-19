@@ -300,6 +300,23 @@ async def create_conversation(
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
 
+@app.get("/conversations")
+async def list_conversations(db: Session = Depends(get_db)):
+    """List all conversation sessions."""
+    sessions = db.query(ConversationSession).order_by(ConversationSession.created_at.desc()).all()
+    
+    result = []
+    for session in sessions:
+        message_count = db.query(Message).filter(Message.session_id == session.id).count()
+        result.append({
+            "id": str(session.id),
+            "book_id": str(session.book_id),
+            "created_at": session.created_at.isoformat() if session.created_at else None,
+            "message_count": message_count
+        })
+    
+    return result
+
 @app.get("/conversations/{session_id}")
 async def get_conversation(
     session_id: str,
@@ -314,24 +331,31 @@ async def get_conversation(
         Message.session_id == session_id
     ).order_by(Message.sequence_number).all()
     
+    # Get character IDs from the session state
+    character_ids = session.state.get("character_ids", []) if session.state else []
+    
     return {
-        "session_id": str(session.id),
+        "id": str(session.id),
         "book_id": str(session.book_id),
         "scenario": session.scenario_description,
         "max_chapter": session.max_chapter,
+        "character_ids": character_ids,
         "state": session.state,
         "messages": [
             {
                 "id": str(m.id),
-                "speaker_type": m.speaker_type.value,
-                "speaker_id": str(m.speaker_id) if m.speaker_id else None,
+                "role": "narrator" if m.speaker_type == SpeakerType.NARRATOR else (
+                    "user" if m.speaker_type == SpeakerType.USER else "character"
+                ),
+                "character_id": str(m.speaker_id) if m.speaker_id else None,
                 "content": m.content,
                 "emotion": m.emotion,
                 "sequence": m.sequence_number,
-                "created_at": m.created_at.isoformat() if m.created_at else None
+                "timestamp": m.created_at.isoformat() if m.created_at else None
             }
             for m in messages
-        ]
+        ],
+        "created_at": session.created_at.isoformat() if session.created_at else None
     }
 
 @app.post("/conversations/{session_id}/messages")
@@ -350,25 +374,11 @@ async def send_user_message(
         # Get narrator's decision on what happens next
         decision = conversation_service.get_next_turn(db, session_id)
         
-        result = {
-            "user_message": {
-                "id": str(user_msg.id),
-                "content": user_message.message,
-                "sequence": user_msg.sequence_number
-            },
-            "next_action": decision
-        }
-        
         # Execute the decision
         if decision["action"] == "narrator_speaks":
-            narrator_msg = conversation_service.add_message(
+            conversation_service.add_message(
                 db, session_id, SpeakerType.NARRATOR, decision["content"]
             )
-            result["narrator_message"] = {
-                "id": str(narrator_msg.id),
-                "content": decision["content"],
-                "sequence": narrator_msg.sequence_number
-            }
         
         elif decision["action"] == "character_speaks":
             char_id = decision["character_id"]
@@ -380,23 +390,30 @@ async def send_user_message(
             )
             
             # Add to conversation
-            char_msg = conversation_service.add_message(
+            conversation_service.add_message(
                 db, session_id, SpeakerType.CHARACTER, char_response, speaker_id=char_id
             )
-            
-            # Get character info
-            character = db.query(Character).filter(Character.id == char_id).first()
-            
-            result["character_message"] = {
-                "id": str(char_msg.id),
-                "character_id": char_id,
-                "character_name": character.name if character else "Unknown",
-                "content": char_response,
-                "sequence": char_msg.sequence_number,
-                "voice_id": character.voice_id if character else None
-            }
         
-        return result
+        # Return full message history
+        messages = db.query(Message).filter(
+            Message.session_id == session_id
+        ).order_by(Message.sequence_number).all()
+        
+        return {
+            "messages": [
+                {
+                    "id": str(m.id),
+                    "role": "narrator" if m.speaker_type == SpeakerType.NARRATOR else (
+                        "user" if m.speaker_type == SpeakerType.USER else "character"
+                    ),
+                    "character_id": str(m.speaker_id) if m.speaker_id else None,
+                    "content": m.content,
+                    "emotion": m.emotion,
+                    "timestamp": m.created_at.isoformat() if m.created_at else None
+                }
+                for m in messages
+            ]
+        }
     
     except Exception as e:
         import traceback
@@ -411,17 +428,11 @@ async def continue_conversation(
     try:
         decision = conversation_service.get_next_turn(db, session_id)
         
-        result = {"action": decision}
-        
+        # Execute the decision
         if decision["action"] == "narrator_speaks":
-            narrator_msg = conversation_service.add_message(
+            conversation_service.add_message(
                 db, session_id, SpeakerType.NARRATOR, decision["content"]
             )
-            result["message"] = {
-                "id": str(narrator_msg.id),
-                "content": decision["content"],
-                "sequence": narrator_msg.sequence_number
-            }
         
         elif decision["action"] == "character_speaks":
             char_id = decision["character_id"]
@@ -431,22 +442,30 @@ async def continue_conversation(
                 db, session_id, char_id, prompt_hint
             )
             
-            char_msg = conversation_service.add_message(
+            conversation_service.add_message(
                 db, session_id, SpeakerType.CHARACTER, char_response, speaker_id=char_id
             )
-            
-            character = db.query(Character).filter(Character.id == char_id).first()
-            
-            result["message"] = {
-                "id": str(char_msg.id),
-                "character_id": char_id,
-                "character_name": character.name if character else "Unknown",
-                "content": char_response,
-                "sequence": char_msg.sequence_number,
-                "voice_id": character.voice_id if character else None
-            }
         
-        return result
+        # Return full message history
+        messages = db.query(Message).filter(
+            Message.session_id == session_id
+        ).order_by(Message.sequence_number).all()
+        
+        return {
+            "messages": [
+                {
+                    "id": str(m.id),
+                    "role": "narrator" if m.speaker_type == SpeakerType.NARRATOR else (
+                        "user" if m.speaker_type == SpeakerType.USER else "character"
+                    ),
+                    "character_id": str(m.speaker_id) if m.speaker_id else None,
+                    "content": m.content,
+                    "emotion": m.emotion,
+                    "timestamp": m.created_at.isoformat() if m.created_at else None
+                }
+                for m in messages
+            ]
+        }
     
     except Exception as e:
         import traceback
