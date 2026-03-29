@@ -41,6 +41,12 @@ if ! docker-compose ps | grep -q "healthy"; then
     echo "⚠️  Database might not be fully ready yet, but continuing..."
 fi
 
-echo "🚀 Starting FastAPI backend..."
+echo "🚀 Starting FastAPI backend (with hot reload)..."
 cd backend
-python3 main.py
+
+# Use the Python 3.12 venv (required for Kokoro TTS — kokoro requires Python <3.13)
+if [ -f ".venv/bin/uvicorn" ]; then
+    .venv/bin/uvicorn main:app --host 0.0.0.0 --port 8000 --reload
+else
+    uvicorn main:app --host 0.0.0.0 --port 8000 --reload
+fi

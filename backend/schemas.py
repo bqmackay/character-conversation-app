@@ -68,9 +68,11 @@ class ConversationCreate(BaseModel):
     scenario: str
     character_ids: List[str]
     max_chapter: Optional[int] = None
+    player_character_description: Optional[str] = None
 
 class UserMessageCreate(BaseModel):
     message: str
+    mode: str = "dialogue"  # "dialogue" | "narration"
 
 class NarratorDecision(BaseModel):
     action: str  # "character_speaks", "user_prompt", "scene_description"

@@ -34,7 +34,7 @@ trap cleanup INT
 echo "📡 Starting backend server..."
 cd backend
 source ../.env 2>/dev/null || export $(cat ../.env | xargs)
-python3 main.py &
+.venv/bin/python main.py &
 BACKEND_PID=$!
 cd ..
 

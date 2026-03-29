@@ -11,3 +11,6 @@ aiohttp==3.9.1
 elevenlabs==0.2.27
 python-multipart==0.0.6
 httpx>=0.28.0
+# Kokoro local TTS (hexgrad/Kokoro-82M)
+kokoro>=0.9.4
+soundfile>=0.12.1

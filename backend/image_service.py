@@ -1,10 +1,14 @@
 import httpx
 import os
 import time
+from pathlib import Path
 from typing import Optional
 from models import Character, CharacterProfile, CharacterPortrait
 from sqlalchemy.orm import Session
 import uuid
+
+PORTRAITS_DIR = Path(__file__).parent / "portraits"
+PORTRAITS_DIR.mkdir(exist_ok=True)
 
 class ImageGenerationService:
     def __init__(self, api_token: str):
@@ -53,21 +57,35 @@ class ImageGenerationService:
         print(f"Prompt: {prompt}")
         
         # Generate image using Replicate Flux API
-        image_url = self._call_replicate_api(prompt)
-        
-        # Save portrait record
+        replicate_url = self._call_replicate_api(prompt)
+
+        # Download and save locally so the URL never expires
+        portrait_id = uuid.uuid4()
+        local_path = PORTRAITS_DIR / f"{portrait_id}.jpg"
+        self._download_image(replicate_url, local_path)
+        local_url = f"/portraits/{portrait_id}.jpg"
+
+        # Save portrait record with local path
         portrait = CharacterPortrait(
+            id=portrait_id,
             character_id=uuid.UUID(character_id),
             expression=expression,
-            image_path=image_url,
+            image_path=local_url,
             generation_prompt=prompt
         )
         db.add(portrait)
         db.commit()
         db.refresh(portrait)
-        
-        print(f"Portrait generated: {image_url}")
-        return image_url
+
+        print(f"Portrait saved: {local_url}")
+        return local_url
+
+    def _download_image(self, url: str, dest: Path) -> None:
+        """Download an image from a URL and save it to disk."""
+        with httpx.Client(timeout=60.0) as client:
+            response = client.get(url)
+            response.raise_for_status()
+            dest.write_bytes(response.content)
     
     def _call_replicate_api(self, prompt: str) -> str:
         """

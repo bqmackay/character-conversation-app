@@ -1,5 +1,5 @@
 import elevenlabs
-from elevenlabs import VoiceSettings
+from elevenlabs import VoiceSettings, Voice
 import os
 from typing import Optional
 from models import Character, CharacterProfile
@@ -14,45 +14,52 @@ class VoiceService:
         self,
         db: Session,
         character_id: str,
-        voice_description: Optional[str] = None
+        voice_description: Optional[str] = None,
+        voice_id: Optional[str] = None
     ) -> str:
         """
-        Create or assign a voice for a character based on their profile.
-        Returns the voice_id.
+        Create or assign a voice for a character.
+        If voice_id is provided, assigns it directly.
+        Otherwise selects a pre-made voice based on voice_description.
+        Returns the assigned voice_id.
         """
-        # Get character and their latest profile
         character = db.query(Character).filter(Character.id == character_id).first()
         if not character:
             raise ValueError(f"Character {character_id} not found")
-        
-        # Get latest profile
+
+        # Direct assignment — user supplied a specific ElevenLabs voice ID
+        if voice_id:
+            character.voice_id = voice_id
+            character.voice_description = voice_description or f"Manually assigned voice ID: {voice_id}"
+            db.commit()
+            print(f"Voice manually assigned to {character.name}: {voice_id}")
+            return voice_id
+
+        # Description-based selection
         latest_profile = db.query(CharacterProfile).filter(
             CharacterProfile.character_id == character_id
         ).order_by(CharacterProfile.chapter_number.desc()).first()
-        
+
         if not latest_profile:
             raise ValueError(f"No profile found for character {character.name}")
-        
-        # Build voice description from profile
+
         if not voice_description:
             voice_description = self._build_voice_description(
                 character.name,
                 latest_profile.cumulative_profile
             )
-        
-        print(f"Creating voice for {character.name}")
+
+        print(f"Selecting voice for {character.name}")
         print(f"Voice description: {voice_description}")
-        
-        # Select a matching voice from ElevenLabs library
-        voice_id = self._select_matching_voice(voice_description, character.name)
-        
-        # Update character with voice info
-        character.voice_id = voice_id
+
+        selected_id = self._select_matching_voice(voice_description, character.name)
+
+        character.voice_id = selected_id
         character.voice_description = voice_description
         db.commit()
-        
-        print(f"Voice assigned: {voice_id}")
-        return voice_id
+
+        print(f"Voice assigned: {selected_id}")
+        return selected_id
     
     def _select_matching_voice(self, description: str, character_name: str) -> str:
         """
@@ -143,14 +150,21 @@ class VoiceService:
         print(f"Generating speech for {character.name}: {text[:50]}...")
         
         # Generate audio using ElevenLabs
-        audio_generator = elevenlabs.generate(
+        # Wrap voice_id in a Voice object so the SDK uses it as an ID directly
+        # rather than treating the string as a name and doing a lookup.
+        # Pass api_key explicitly — set_api_key() alone isn't always sufficient.
+        audio_result = elevenlabs.generate(
             text=text,
-            voice=character.voice_id,
-            model="eleven_multilingual_v2"
+            voice=Voice(voice_id=character.voice_id),
+            model="eleven_multilingual_v2",
+            api_key=self.api_key
         )
-        
-        # Convert generator to bytes
-        audio_bytes = b"".join(audio_generator)
+
+        # Newer SDK versions return bytes directly; older versions return a generator
+        if isinstance(audio_result, bytes):
+            audio_bytes = audio_result
+        else:
+            audio_bytes = b"".join(audio_result)
         
         # Optionally save to file
         if output_path:
@@ -160,6 +174,22 @@ class VoiceService:
         
         return audio_bytes
     
+    def generate_narrator_speech(self, text: str) -> bytes:
+        """
+        Generate speech audio for narrator text using the configured narrator voice.
+        Set NARRATOR_VOICE_ID in .env to override the default.
+        """
+        narrator_voice_id = os.getenv("NARRATOR_VOICE_ID", "onwK4e9ZLuTAKqWW03F9")  # Daniel
+        audio_result = elevenlabs.generate(
+            text=text,
+            voice=Voice(voice_id=narrator_voice_id),
+            model="eleven_multilingual_v2",
+            api_key=self.api_key
+        )
+        if isinstance(audio_result, bytes):
+            return audio_result
+        return b"".join(audio_result)
+
     def test_voice(
         self,
         db: Session,
