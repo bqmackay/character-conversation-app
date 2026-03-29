@@ -1,0 +1,15 @@
+node_modules
+frontend/node_modules
+backend/.venv
+**/__pycache__
+**/*.pyc
+**/*.pyo
+backend/portraits
+.git
+.gitignore
+docker-compose.yml
+database/
+*.sh
+*.md
+*.txt
+!backend/requirements.txt

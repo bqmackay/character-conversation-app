@@ -29,8 +29,10 @@ app = FastAPI(title="Character Conversation App API")
 # Serve locally-saved portrait images
 import os
 from fastapi.responses import FileResponse
-_portraits_dir = os.path.join(os.path.dirname(__file__), "portraits")
+_portraits_dir = os.getenv("PORTRAITS_DIR", os.path.join(os.path.dirname(__file__), "portraits"))
 os.makedirs(_portraits_dir, exist_ok=True)
+
+_frontend_build = os.path.join(os.path.dirname(__file__), "frontend_build")
 
 @app.get("/portraits/{filename}")
 async def serve_portrait(filename: str):
@@ -63,11 +65,9 @@ extraction_jobs = {}
 
 @app.get("/")
 async def root():
-    return {
-        "message": "Character Conversation App API",
-        "version": "1.0.0",
-        "status": "running"
-    }
+    if os.path.isdir(_frontend_build):
+        return FileResponse(os.path.join(_frontend_build, "index.html"))
+    return {"message": "Character Conversation App API", "version": "1.0.0", "status": "running"}
 
 @app.post("/books", response_model=dict)
 async def create_book(
@@ -1004,21 +1004,18 @@ async def kokoro_test_voice(
         raise HTTPException(status_code=500, detail=str(e))
 
 
-# Serve React frontend under /app — static assets at /app/static,
+# Serve React frontend in production — static assets at /static,
 # catch-all for SPA routing. Must come AFTER all API routes.
-from fastapi.responses import FileResponse as _FileResponse
-_frontend_build = os.path.join(os.path.dirname(__file__), '..', 'frontend', 'build')
 if os.path.isdir(_frontend_build):
     app.mount(
-        "/app/static",
-        StaticFiles(directory=os.path.join(_frontend_build, 'static')),
-        name="frontend_static"
+        "/static",
+        StaticFiles(directory=os.path.join(_frontend_build, "static")),
+        name="frontend_static",
     )
 
-    @app.get("/app")
-    @app.get("/app/{full_path:path}")
+    @app.get("/{full_path:path}")
     async def serve_spa(full_path: str = ""):
-        return _FileResponse(os.path.join(_frontend_build, 'index.html'))
+        return FileResponse(os.path.join(_frontend_build, "index.html"))
 
 
 if __name__ == "__main__":

@@ -7,8 +7,8 @@ from models import Character, CharacterProfile, CharacterPortrait
 from sqlalchemy.orm import Session
 import uuid
 
-PORTRAITS_DIR = Path(__file__).parent / "portraits"
-PORTRAITS_DIR.mkdir(exist_ok=True)
+PORTRAITS_DIR = Path(os.getenv("PORTRAITS_DIR", Path(__file__).parent / "portraits"))
+PORTRAITS_DIR.mkdir(parents=True, exist_ok=True)
 
 class ImageGenerationService:
     def __init__(self, api_token: str):
